@@ -59,10 +59,7 @@ def _label(value, first="yes", second="no"):
     return value
 
 
-def parse_line(
-    line: str, *, verify_public: Callable[[Example], bool] | None = None
-) -> Example:
-    """Require independent confirmation of the source and all supplied content."""
+def _decode(line: str) -> Example:
     source, review, actual = _fields(
         json.loads(line, object_pairs_hook=_unique), "source_url", "review", "actual"
     )
@@ -78,7 +75,7 @@ def parse_line(
     decision, scope, duplicate, fixed = _fields(
         actual, "decision_head", "scope", "duplicate", "fixed_after_change"
     )
-    example = Example(
+    return Example(
         source,
         ReviewInput(_head(head), _text(finding), tuple(map(_text, previous))),
         Judgment(
@@ -88,6 +85,13 @@ def parse_line(
             _label(fixed),
         ),
     )
+
+
+def parse_line(
+    line: str, *, verify_public: Callable[[Example], bool] | None = None
+) -> Example:
+    """Require independent confirmation of the source and all supplied content."""
+    example = _decode(line)
     try:
         confirmed = verify_public is not None and verify_public(example) is True
     except Exception:  # noqa: BLE001 - never propagate verifier diagnostics

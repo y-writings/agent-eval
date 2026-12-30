@@ -1,4 +1,4 @@
-"""Precondition for a future client. Offline evaluation never needs credentials."""
+"""Credential precondition for explicit live requests."""
 
 import os
 

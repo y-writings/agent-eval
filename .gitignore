@@ -27,3 +27,6 @@ dist/
 /outputs/
 /cache/
 *.log
+
+*.jsonl
+!tests/synthetic.jsonl
