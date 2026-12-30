@@ -168,6 +168,17 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             collect(self.source, db.__getitem__)
 
+    def test_key_pattern_preserves_ordinary_words(self):
+        db = github()
+        _, _, comments, *_ = db.values()
+        finding = comments[1]
+        finding["body"] = "Use the task-specific limit for disk-backed storage."
+        row = collect(self.source, db.__getitem__)
+        self.assertIn(finding["body"], row["review"]["finding"])
+        finding["body"] = "token: sk-" + "x" * 24
+        with self.assertRaisesRegex(ValueError, "unsafe content"):
+            collect(self.source, db.__getitem__)
+
     def test_refusal(self):
         db = github()
         read = Mock(side_effect=db.__getitem__)

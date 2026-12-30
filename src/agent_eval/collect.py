@@ -16,7 +16,7 @@ SOURCE = re.compile(
 )
 UNSAFE = re.compile(
     r"(?i)private key|authorization|password|secret|api[_ -]?key|bearer\s|gh[pousr]_|github_pat_|"
-    r"sk-|AKIA|xox[baprs]-|[a-z0-9_+/=-]{40,}|traceback|::debug::|"
+    r"(?<![a-z0-9])sk-[a-z0-9_-]{12,}|AKIA|xox[baprs]-|[a-z0-9_+/=-]{40,}|traceback|::debug::|"
     r"^\s*(?:\[?(?:info|warn|debug|error)\b|\d{4}-\d\d-\d\d[T ])|"
     r"[\x00-\x08\x0b-\x1f\x7f]",
     re.MULTILINE,
