@@ -24,7 +24,7 @@ evaluate() {
 evaluate dry-run tests/synthetic.jsonl
 evaluate mock tests/synthetic.jsonl \
   --audited-sha256 \
-  e8676b29c7fab7cac93f8b9f811f5f987e3a39bb1b6935a8c27527adc30c787f
+  8b3c904fb038542afcf362ade2d5f12708824f119c253fca10c7952e81812f42
 ```
 
 収集を含む通信の合成テストだけを再現する場合は次を使います。
@@ -36,7 +36,7 @@ mise exec -- uv run --locked --offline python -I -m unittest discover -s tests
 ## 公開データを用意する場合
 
 実収集には別途許可と GitHub への接続が必要です。
-匿名 REST の GET だけを使い、公開リポジトリと投稿元、URL、本文を確認します。
+まず匿名 REST の GET で、公開リポジトリと投稿元、URL、本文を確認します。
 認証やリダイレクトは使いません。対象は Codex の行コメントです。
 コメントまたはレビューが 100 件以上ある PR、編集済みの対象指摘は拒否します。
 
@@ -56,6 +56,22 @@ evaluate collect "$url" --confirm-public "$snapshot" > data/item.jsonl
 ```
 
 実データも結果も Git 管理外に置きます。追跡する JSONL は合成例だけです。
+
+### 収集時のスレッド状態（任意）
+
+通常は `resolution` の isResolved と isOutdated がともに unknown です。
+将来、読み取りを許可された既存の GitHub トークンがある場合だけ、
+環境変数 AGENT_EVAL_GITHUB_READ_TOKEN に設定し、上記の collect の
+初回と確認時の両方に `--thread-state` を付けます。匿名確認が済んだ後、
+[GitHub のスレッド情報](https://docs.github.com/en/graphql/reference/pulls)
+を読み取り専用の GraphQL query で照合します。本文は取得しません。
+リポジトリの公開状態と ID、PR の ID・番号・head、親コメントの ID と
+URL、返信リンクを照合します。認証失敗、未設定、不一致、ページ不足、
+応答の欠落時は両方 unknown です。匿名で確認できない指摘は収集しません。
+
+これは収集時点の状態です。解決時点や理由、修正の有無は確定できません。
+返信の申告や人の正解と分けて保存し、分類や集計には使いません。
+live の公開再確認は匿名で行い、過去のスレッド状態は再取得しません。
 
 ## 証拠と正解
 

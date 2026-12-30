@@ -17,9 +17,14 @@ def digest(data):
 
 
 def parse(row):
-    source, review, actual, evidence, replies = _fields(
-        row, "source_url", "review", "actual", "evidence", "replies"
+    source, review, actual, evidence, replies, resolution = _fields(
+        row, "source_url", "review", "actual", "evidence", "replies", "resolution"
     )
+    flags = tuple(_fields(resolution, "isResolved", "isOutdated"))
+    if flags != ("unknown", "unknown") and not all(
+        type(flag) is bool for flag in flags
+    ):
+        raise ValueError
     spec, complete, diff = _fields(evidence, "spec", "complete", "diff")
     if (
         type(complete) is not bool
@@ -47,6 +52,9 @@ def parse(row):
 
 def verify(row):
     snapshot = collect(row["source_url"])
+    # Historical thread metadata never enters a request. No authenticated
+    # GitHub access during live verification, even for enriched records.
+    snapshot["resolution"] = row["resolution"]
     for key in AXES:
         snapshot["actual"][key] = row["actual"][key]
     if jev.encode(row) != jev.encode(snapshot):
@@ -62,7 +70,7 @@ def once(body):
 
 def run(args):
     if args.mode == "collect":
-        row = collect(args.source)
+        row = collect(args.source, thread_state=args.thread_state)
         parse(row)
         signature = digest(jev.encode(row))
         if args.confirm_public != signature:
@@ -112,6 +120,7 @@ def main(argv=None):
     modes = parser.add_subparsers(dest="mode", required=True)
     collector = modes.add_parser("collect")
     collector.add_argument("source")
+    collector.add_argument("--thread-state", action="store_true")
     collector.add_argument("--confirm-public")
     for mode in ("dry-run", "mock", "live"):
         sub = modes.add_parser(mode)

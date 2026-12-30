@@ -246,3 +246,134 @@ class Pipeline(unittest.TestCase):
         result = evaluate([self.record] * 2, [self.queries] * 2, send, cap=10000)
         self.assertEqual(send.call_count, 6)
         self.assertEqual(result["rows"][0][SCOPE]["candidate"], "unknown")
+
+
+class ThreadState(unittest.TestCase):
+    def setUp(self):
+        self.db = github()
+        info, pull, comments, *_ = self.db.values()
+        info["node_id"] = "repo-id"
+        pull["node_id"] = "pr-id"
+        self.source = comments[1]["html_url"]
+        comments[1]["node_id"] = "comment-id"
+
+        def page(nodes):
+            return {
+                "nodes": nodes,
+                "totalCount": len(nodes),
+                "pageInfo": {"hasNextPage": False},
+            }
+
+        self.comments = page(
+            [
+                {"id": "comment-id", "url": self.source},
+                {"id": "reply-id", "url": comments[-1]["html_url"]},
+            ]
+        )
+        self.thread = {
+            "comments": self.comments,
+            "isResolved": True,
+            "isOutdated": True,
+        }
+        self.threads = page([self.thread])
+        self.pr = {
+            "id": "pr-id",
+            "number": 1,
+            "headRefOid": "b" * 40,
+            "reviewThreads": self.threads,
+        }
+        self.repo = {
+            "id": "repo-id",
+            "nameWithOwner": "example/synthetic",
+            "visibility": "PUBLIC",
+            "pullRequest": self.pr,
+        }
+        self.result = {"data": {"repository": self.repo}}
+        self.graph = self.enterContext(
+            patch("agent_eval.threads.exchange", return_value=self.result)
+        )
+        self.enterContext(
+            patch.dict("os.environ", {"AGENT_EVAL_GITHUB_READ_TOKEN": "sensitive"})
+        )
+
+    def read(self):
+        return collect(self.source, self.db.__getitem__, thread_state=True)
+
+    def test_explicit_only_and_isolation(self):
+        plain = collect(self.source, self.db.__getitem__)
+        self.graph.assert_not_called()
+        row = self.read()
+        self.assertEqual(row["resolution"], {"isResolved": True, "isOutdated": True})
+        self.assertEqual(row["actual"][FIX], "unknown")
+        self.assertNotIn("sensitive", str(row))
+
+        def requests(data):
+            example, evidence = cli.parse(data)
+            return plan(example.review, evidence)
+
+        self.assertEqual(requests(plain), requests(row))
+        host, method, path, body, _ = self.graph.call_args.args
+        self.assertEqual((host, method, path), ("api.github.com", "POST", "/graphql"))
+        self.assertTrue(json.loads(body)["query"].strip().startswith("query "))
+        self.assertNotIn("body", json.loads(body)["query"])
+        with patch.object(cli, "collect", return_value=plain):
+            cli.verify(row)
+        self.graph.assert_called_once()
+
+    def test_anonymous_first(self):
+        with patch.dict("os.environ", {"AGENT_EVAL_GITHUB_READ_TOKEN": ""}):
+            self.assertEqual(self.read()["resolution"]["isResolved"], "unknown")
+        self.db["/repos/example/synthetic"]["private"] = True
+        with self.assertRaises(ValueError):
+            self.read()
+        self.graph.assert_not_called()
+
+    def test_fail_closed(self):
+        for obj, key, value in [
+            (self.repo, "visibility", "PRIVATE"),
+            (self.repo, "nameWithOwner", "other/repo"),
+            (self.repo, "id", "private"),
+            (self.pr, "id", "other"),
+            (self.pr, "number", 2),
+            (self.pr, "headRefOid", "a" * 40),
+            (self.threads["pageInfo"], "hasNextPage", True),
+            (self.comments["pageInfo"], "hasNextPage", True),
+            (self.comments, "totalCount", 3),
+            (self.comments["nodes"][0], "id", "other"),
+            (self.comments["nodes"][0], "url", "other"),
+            (self.comments["nodes"][1], "url", "private"),
+            (self.thread, "isResolved", 1),
+            (self.result, "errors", [{"message": "sensitive"}]),
+        ]:
+            with self.subTest(key=key), patch.dict(obj, {key: value}):
+                self.assertEqual(
+                    self.read()["resolution"],
+                    {"isResolved": "unknown", "isOutdated": "unknown"},
+                )
+        self.graph.side_effect = PermissionError("sensitive")
+        output = io.StringIO()
+        with (
+            patch(
+                "agent_eval.collect.exchange",
+                side_effect=lambda host, method, path, **kw: self.db[path],
+            ),
+            redirect_stdout(output),
+            redirect_stderr(output),
+        ):
+            signature = cli.digest(jev.encode(self.read()))
+            self.assertEqual(
+                cli.main(
+                    [
+                        "collect",
+                        self.source,
+                        "--thread-state",
+                        "--confirm-public",
+                        signature,
+                    ]
+                ),
+                0,
+            )
+        self.assertNotIn("sensitive", output.getvalue())
+        self.assertEqual(
+            json.loads(output.getvalue())["resolution"]["isOutdated"], "unknown"
+        )

@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 from urllib.parse import quote
 
+from . import threads
 from .contracts import _head, _text
 from .jev import exchange
 
@@ -86,7 +87,7 @@ def reply_record(comment):
     return {"url": comment["html_url"], "claim": claims.get(phrase, "unknown")}
 
 
-def collect(source, read=public):
+def collect(source, read=public, *, thread_state=False):
     match = SOURCE.fullmatch(source)
     if not match or match[1].split("/")[1] in (".", ".."):
         raise ValueError
@@ -177,4 +178,7 @@ def collect(source, read=public):
             "fixed_after_change": "unknown",
         },
         "replies": replies,
+        "resolution": threads.lookup(info, pull, number, finding, replies)
+        if thread_state
+        else threads.unknown(),
     }
