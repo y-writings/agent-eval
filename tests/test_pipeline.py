@@ -72,7 +72,11 @@ def github():
             dict(comment(125, "resolved"), in_reply_to_id=123),
         ],
         pr + "/reviews?per_page=100": [
-            {"id": i, "submitted_at": f"2025-01-0{i - 120}T10:00:00Z"}
+            {
+                "id": i,
+                "commit_id": "a" * 40,
+                "submitted_at": f"2025-01-0{i - 120}T10:00:00Z",
+            }
             for i in range(122, 126)
         ],
         repo + "/contents/TASK.md?ref=" + "a" * 40: file(
@@ -153,6 +157,17 @@ class Pipeline(unittest.TestCase):
             response.status = 302
             self.invoke("collect", self.source, code=1)
 
+    def test_treatment_is_not_a_label(self):
+        db = github()
+        _, _, comments, reviews, *_ = db.values()
+        comments[-1]["body"] = "修正不要"
+        row = collect(self.source, db.__getitem__)
+        self.assertEqual(row["replies"][0]["claim"], "unnecessary")
+        self.assertEqual(row["actual"][FIX], "unknown")
+        reviews[1]["commit_id"] = "b" * 40
+        with self.assertRaises(ValueError):
+            collect(self.source, db.__getitem__)
+
     def test_refusal(self):
         db = github()
         read = Mock(side_effect=db.__getitem__)
@@ -187,6 +202,15 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(RuntimeError) as error:
             jev.ask(b"", Mock(side_effect=TimeoutError("sensitive")))
         self.assertIsNone(error.exception.__context__)
+
+    def test_live_rechecks_content(self):
+        with patch.object(
+            cli, "collect", side_effect=lambda s: collect(s, github().__getitem__)
+        ):
+            row = cli.collect(self.source)
+            row["review"]["finding"] = "local content"
+            with self.assertRaises(ValueError):
+                cli.verify(row)
 
     def test_simulated_live(self):
         with (

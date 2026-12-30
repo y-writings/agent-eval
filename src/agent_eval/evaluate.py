@@ -63,10 +63,19 @@ def decide(axis, probabilities, complete):
 
 
 def estimate(plans):
-    unique = {body for row in plans for queries in row.values() for body in queries}
-    tokens = sum(reserve(body) for body in unique)
+    by_axis = {}
+    for axis in AXES:
+        unique = {body for row in plans for body in row[axis]}
+        count = sum(reserve(body) for body in unique)
+        by_axis[axis] = {
+            "requests": len(unique),
+            "estimated_input_tokens": count,
+            "estimated_nano_usd": count * NANO_USD,
+        }
+    tokens = sum(item["estimated_input_tokens"] for item in by_axis.values())
     return {
-        "requests": len(unique),
+        "estimates_by_axis": by_axis,
+        "requests": sum(item["requests"] for item in by_axis.values()),
         "estimated_input_tokens": tokens,
         "estimated_nano_usd": tokens * NANO_USD,
     }

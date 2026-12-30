@@ -74,6 +74,18 @@ def change(get, path, head, decision):
     )
 
 
+def reply_record(comment):
+    # A literal claim is useful for follow-up, never ground truth.
+    claims = {
+        "fixed": "fixed",
+        "修正しました": "fixed",
+        "no fix needed": "unnecessary",
+        "修正不要": "unnecessary",
+    }
+    phrase = comment["body"].strip().casefold().rstrip(".。")
+    return {"url": comment["html_url"], "claim": claims.get(phrase, "unknown")}
+
+
 def collect(source, read=public):
     match = SOURCE.fullmatch(source)
     if not match or match[1].split("/")[1] in (".", ".."):
@@ -104,6 +116,7 @@ def collect(source, read=public):
     ):
         raise ValueError
     submitted = {r["id"]: datetime.fromisoformat(r["submitted_at"]) for r in reviews}
+    commits = {r["id"]: _head(r["commit_id"]) for r in reviews}
     roots = []
     replies = []
     for c in comments:
@@ -115,7 +128,7 @@ def collect(source, read=public):
             raise ValueError
         if "in_reply_to_id" in c:
             if c["in_reply_to_id"] == int(target):
-                replies.append(c["html_url"])
+                replies.append(reply_record(c))
             continue
         roots.append((submitted[c["pull_request_review_id"]], c))
     ((when, finding),) = [(t, c) for t, c in roots if c["html_url"] == source]
@@ -126,12 +139,18 @@ def collect(source, read=public):
     ):
         raise ValueError
     head = _head(finding["original_commit_id"])
+    if commits[finding["pull_request_review_id"]] != head:
+        raise ValueError
     previous = []
     complete = True
     for time, c in sorted(roots, key=lambda pair: pair[0]):
         if c is finding or time > when:
             continue
-        if time == when or c["updated_at"] != c["created_at"]:
+        if (
+            time == when
+            or c["updated_at"] != c["created_at"]
+            or commits[c["pull_request_review_id"]] != c["original_commit_id"]
+        ):
             complete = False
             continue
         previous.append(location(c))
