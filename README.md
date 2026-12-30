@@ -18,7 +18,9 @@ mise run check
 mock は全確率を 0.9 と仮定して集計まで進めます。精度の測定には使えません。
 
 ```sh
-evaluate() { mise exec -- uv run --locked --offline python -I -m agent_eval "$@"; }
+evaluate() {
+  mise exec -- uv run --locked --offline python -I -m agent_eval "$@"
+}
 evaluate dry-run tests/synthetic.jsonl
 evaluate mock tests/synthetic.jsonl \
   --audited-sha256 \
