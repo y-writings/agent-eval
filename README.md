@@ -27,23 +27,8 @@ UTF-8 で 1 行に 1 指摘を記録します。次は架空の例です。
 
 <!-- markdownlint-disable MD013 -->
 
-```jsonl
-{
-  "source_url": "https://github.com/example/synthetic/pull/1#discussion_r123",
-  "review": {
-    "review_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "finding": "Check bounds",
-    "previous": [
-      "Check index"
-    ]
-  },
-  "actual": {
-    "decision_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "scope": "out",
-    "duplicate": "yes",
-    "fixed_after_change": "unknown"
-  }
-}
+```text
+{"source_url":"https://github.com/example/synthetic/pull/1#discussion_r123","review":{"review_head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","finding":"Check bounds","previous":["Check index"]},"actual":{"decision_head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope":"out","duplicate":"yes","fixed_after_change":"unknown"}}
 ```
 
 <!-- markdownlint-enable MD013 -->
