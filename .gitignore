@@ -2,3 +2,28 @@
 # DO NOT EDIT: this section is managed automatically by driftline.
 .gh
 # end driftline
+
+.env*
+.mise/config.local*.toml
+.mise/config.*.local.toml
+.mise.local*.toml
+.mise.*.local.toml
+mise.local*.toml
+mise.*.local.toml
+*.pem
+*.key
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage*
+*.egg-info/
+build/
+dist/
+/data/
+/datasets/
+/outputs/
+/cache/
+*.log
