@@ -120,7 +120,7 @@ metrics は各軸の総数、正解既知数、正解数、一致率、混同行
 現段階では実 API を実行しません。実行前に公式の利用規約、データ保持、
 [料金](https://typesafe.ai/pricing)、[API 仕様](https://api.typesafe.ai/docs)、
 [使い方](https://docs.typesafe.ai/) と支出許可を再確認します。
-承認後にキーを取得し、環境変数 TYPESAFE_API_KEY のみに設定します。
+通常は承認後に環境変数 TYPESAFE_API_KEY でキーを渡します。
 送信先は api.typesafe.ai の POST /v1/systemone、モデルは jev-1.16.0 固定です。
 
 正確な tokenizer を使わず、各 JSON の UTF-8 バイト数の 2 倍に
@@ -136,3 +136,30 @@ dry-run と人手確認を済ませ、提供元でも支出を制限してから
 単発の推定超過まで防ぐ保証はありません。重複は初回だけ計上し、
 送信前に ~/.agent-eval/sent にリクエストのハッシュを記録します。
 失敗時も自動再送しません。中断時は課金状況を提供元で確認してください。
+
+### 所有者が 1Password の参照に切り替える場合
+
+キー本体は非公開 Git にも保存しません。従来のローカル設定を残したまま、
+所有者がリポジトリ外の `$HOME/.config/visros/infra-config` に
+`agent-eval/config.toml` を用意します。次は架空の参照です。
+
+```toml
+[env]
+TYPESAFE_API_KEY_REF = "op://example/service/key"
+```
+
+参照は保管庫・項目・任意のセクション・フィールドの順です。
+各要素には英数字（ASCII）、ハイフン、下線を使います。
+ファイルは TOML データとしてのみ読み、mise に登録しません。
+
+所有者は参照先を確認し、まず `mise run check` と合成例の dry-run、
+mock を実行します。これらは参照の解決も実際の認証確認も行いません。
+上記の実行許可と 1Password の読み取り許可を得た場合に限り、
+その回の `evaluate live` の直前に
+`VISROS_CONFIG_ROOT="$HOME/.config/visros/infra-config"` を付け、
+同じコマンドに `--resolve-key-ref` を追加します。監査ハッシュと両上限も必要です。
+
+絶対パスとフラグは必ず対で指定します。ファイル不備や解決失敗時は停止し、
+従来のキーには戻りません。公開証拠の再照合後に `op read` で一度だけ取得し、
+その実行中だけメモリで使います。動作確認が終わるまで旧設定を保持します。
+戻すには `unset VISROS_CONFIG_ROOT` を実行し、フラグも外します。

@@ -3,7 +3,6 @@
 import json
 from http.client import HTTPSConnection
 
-from .config import require_api_key
 from .contracts import _fields, _unique
 
 MODEL = "jev-1.16.0"
@@ -45,14 +44,14 @@ def exchange(host, method, path, body=None, headers=None):
         connection.close()
 
 
-def post(body):
+def post(body, key):
     return exchange(
         "api.typesafe.ai",
         "POST",
         "/v1/systemone",
         body,
         {
-            "Authorization": "Bearer " + require_api_key(),
+            "Authorization": "Bearer " + key,
             "Content-Type": "application/json",
         },
     )
