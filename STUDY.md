@@ -107,10 +107,16 @@ model and six-answer schema, balance, auto-recharge, provider spend controls,
 terms and retention. Stop if the assumptions or approved limits no longer hold.
 
 A separate reviewed integration must bind approval to the audited fixture and
-request bytes, use the existing no-repeat ledger before each attempt, and use
-the approved credential path with `YORORAJI_CONFIG_ROOT` and
-`--resolve-key-ref` only after approval checks. No special context headers,
-retries or second credential path. The injected test sender stops on a failure,
+request bytes and use the existing no-repeat ledger before each attempt.
+Follow PR #6's automatic selection of the standard settings file at
+`$HOME/.config/yororaji/infra-config-private/agent-eval/config.toml`.
+If present, it takes precedence. Require explicit `--resolve-key-ref` consent
+and complete the approval checks before resolving the reference. Invalid or
+unreadable settings must stop the run. Only an absent file permits the legacy
+key path.
+
+No special context headers, retries or second credential path.
+The injected test sender stops on a failure,
 bad response or excess usage. Local estimates cannot prevent a single request
 from overrunning a tighter cap. Reconcile actual usage before proceeding.
 
