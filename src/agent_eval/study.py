@@ -1,19 +1,26 @@
-"""Offline feature study. The CLI never selects a network transport."""
+"""Feature-only review study with a fixed, separately authorized live protocol."""
 
 import argparse
 import json
+import os
 from collections import Counter
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
+from .config import require_api_key, selected_reference
 from .contracts import _fields, _unique
 from .evaluate import AXES, DUP, FIX, RULES, SCOPE, UNKNOWN, decide, reserve
-from .jev import MODEL, NANO_USD, encode
+from .jev import MODEL, NANO_USD, HTTPStatusError, attempt_path, encode, once
 
 DEVELOPMENT = 12
 CASES = 72
 CONTEXT = 65536
-MAX_COST = 200_000_000  # nano-USD, proposed ceiling only
+MAX_COST = 200_000_000  # nano-USD
+FIXTURE_SHA256 = "010ac22e0fd0405ef5e5e705e7d211ec84b2f27bf4dc610ee516a83b33b1f93b"
+REQUEST_SHA256 = "9e003678710c7e407953db32bc5678246b23e9eea7f6c5fcfe5e8b0042ec52db"
+REPORT_PATH = Path("outputs/study-live.json")
+RECEIPT_PATH = Path("outputs/study-live-receipt.json")
 
 DOMAINS = {
     "requirement": ("explicit", "excluded", "related", "missing", "conflict"),
@@ -155,7 +162,7 @@ def assess(rows, method):
     }
 
 
-def study(data, send=None, *, token_cap=CASES * CONTEXT, nano_cap=MAX_COST):
+def prepare(data, token_cap, nano_cap):
     lines = data.decode().splitlines()
     if len(lines) != CASES:
         raise ValueError
@@ -188,6 +195,7 @@ def study(data, send=None, *, token_cap=CASES * CONTEXT, nano_cap=MAX_COST):
     report = {
         "model": MODEL,
         "sha256": sha256(data).hexdigest(),
+        "request_sha256": sha256(b"\n".join(unique)).hexdigest(),
         "cases": len(rows),
         "unique_requests": len(unique),
         "total_bytes": sum(map(len, unique)),
@@ -196,14 +204,15 @@ def study(data, send=None, *, token_cap=CASES * CONTEXT, nano_cap=MAX_COST):
         "estimated_nano_usd": estimate * NANO_USD,
         "context_bound_nano_usd": len(unique) * CONTEXT * NANO_USD,
     }
-    if send is None:
-        return report
+    return requests, rows, unique, report
 
+
+def score(prepared, send, cap, reserve_request):
+    requests, rows, unique, report = prepared
     inputs = outputs = 0
-    cap = min(token_cap, nano_cap // NANO_USD)
     results = {}
     for body in unique:
-        if inputs + reserve(body) > cap:
+        if inputs + reserve_request(body) > cap:
             raise ValueError
         scores, used, generated = unpack(send(body))
         inputs += used
@@ -230,6 +239,139 @@ def study(data, send=None, *, token_cap=CASES * CONTEXT, nano_cap=MAX_COST):
     return report
 
 
+def study(data, send=None, *, token_cap=CASES * CONTEXT, nano_cap=MAX_COST):
+    prepared = prepare(data, token_cap, nano_cap)
+    if send is None:
+        return prepared[-1]
+    return score(prepared, send, min(token_cap, nano_cap // NANO_USD), reserve)
+
+
+class LiveStop(Exception):
+    """Safe diagnostic for an operator; never contains credentials or response data."""
+
+
+def approved(data):
+    try:
+        prepared = prepare(data, CASES * CONTEXT, MAX_COST)
+    except (ValueError, OSError, RecursionError):
+        raise LiveStop(
+            "Invalid approved study fixture; use the reviewed checkout."
+        ) from None
+    report = prepared[-1]
+    if (
+        report["sha256"] != FIXTURE_SHA256
+        or report["request_sha256"] != REQUEST_SHA256
+        or report["context_bound_nano_usd"] > MAX_COST
+    ):
+        raise LiveStop(
+            "Fixture, generated requests or maximum cost differ from the approved study."
+        )
+    return prepared
+
+
+def live(data, *, resolve_key_ref, confirmed_provider):
+    if not confirmed_provider:
+        raise LiveStop(
+            "Confirm the provider assumptions and billing controls in STUDY.md before running."
+        )
+    prepared = approved(data)
+    # Every distinct body is reserved at the full documented context before key access.
+    if any(attempt_path(body).exists() for body in prepared[2]):
+        raise LiveStop(
+            "An approved request was already attempted; check the ledger and provider usage. "
+            "Do not repeat the study."
+        )
+    try:
+        reference = selected_reference(resolve_key_ref)
+        key = require_api_key(reference)
+    except Exception:  # noqa: BLE001 - credential diagnostics can expose private details
+        raise LiveStop(
+            "Could not select the API key; check the standard settings and "
+            "1Password reference or legacy key."
+        ) from None
+    try:
+        result = score(
+            prepared,
+            partial(once, key=key),
+            min(CASES * CONTEXT, MAX_COST // NANO_USD),
+            lambda _: CONTEXT,
+        )
+        result["credential_source"] = (
+            "1password-reference" if reference else "legacy-env"
+        )
+        result["credential_reference_sha256"] = (
+            sha256(reference.encode()).hexdigest() if reference else None
+        )
+        return result
+    except HTTPStatusError as error:
+        raise LiveStop(
+            f"Jev HTTP {error.status}; check provider usage and the ledger before any new "
+            "authorization. No retry was made."
+        ) from None
+    except TimeoutError:
+        raise LiveStop(
+            "Jev timed out; billing may be uncertain. Check provider usage and keep the ledger. "
+            "No retry was made."
+        ) from None
+    except Exception:  # noqa: BLE001 - never print response, headers or credentials
+        raise LiveStop(
+            "Live study stopped on a ledger, transport, response or usage error. "
+            "Check provider usage and keep the ledger; do not rerun."
+        ) from None
+
+
+def verify_receipt(data):
+    prepared = approved(data)
+    expected = prepared[-1]
+    try:
+        receipt = json.loads(RECEIPT_PATH.read_text(), object_pairs_hook=_unique)
+        mode, model, fixture, requests, count, source, ref_digest, usage = _fields(
+            receipt,
+            "mode",
+            "model",
+            "sha256",
+            "request_sha256",
+            "unique_requests",
+            "credential_source",
+            "credential_reference_sha256",
+            "usage",
+        )
+        inputs, outputs, cost = _fields(
+            usage,
+            "input_tokens",
+            "output_tokens",
+            "standard_nano_usd",
+        )
+        if (
+            mode != "live"
+            or model != MODEL
+            or fixture != FIXTURE_SHA256
+            or requests != REQUEST_SHA256
+            or type(count) is not int
+            or count != expected["unique_requests"]
+            or source != "1password-reference"
+            or any(type(value) is not int for value in (inputs, outputs, cost))
+            or not count <= inputs <= count * CONTEXT
+            or not 0 <= outputs <= count * CONTEXT
+            or cost != inputs * NANO_USD
+            or cost > MAX_COST
+        ):
+            raise ValueError
+        reference = selected_reference(
+            True
+        )  # Reference metadata only; never resolve the key.
+        if sha256(reference.encode()).hexdigest() != ref_digest:
+            raise ValueError
+        if not all(attempt_path(body).is_file() for body in prepared[2]):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise LiveStop(
+            "Cannot verify the reference-based study receipt, current reference, or complete ledger. "
+            "Keep the legacy key; do not repeat the study."
+        ) from None
+    return {"requests": count, "standard_nano_usd": cost}
+
+
 def mock(body):
     return {
         "model": MODEL,
@@ -238,16 +380,76 @@ def mock(body):
     }
 
 
+def save_results(report):
+    receipt = {
+        "mode": "live",
+        **{
+            name: report[name]
+            for name in (
+                "model",
+                "sha256",
+                "request_sha256",
+                "unique_requests",
+                "credential_source",
+                "credential_reference_sha256",
+                "usage",
+            )
+        },
+    }
+    for path, payload in ((REPORT_PATH, report), (RECEIPT_PATH, receipt)):
+        with path.open("x") as stream:
+            json.dump(payload, stream)
+            stream.write("\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("dry-run", "mock"))
-    parser.add_argument("fixture", type=Path)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    for mode in ("dry-run", "mock", "live", "verify-receipt"):
+        sub = modes.add_parser(mode)
+        sub.add_argument("fixture", type=Path)
+        if mode == "live":
+            sub.add_argument("--resolve-key-ref", action="store_true")
+            sub.add_argument("--confirm-provider", action="store_true")
+            sub.add_argument("--save-results", action="store_true")
     args = parser.parse_args()
     try:
-        report = study(args.fixture.read_bytes(), mock if args.mode == "mock" else None)
+        data = args.fixture.read_bytes()
+        if args.mode == "live":
+            if args.save_results:
+                os.umask(0o077)
+                REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+                if any(
+                    path.exists() or path.is_symlink()
+                    for path in (REPORT_PATH, RECEIPT_PATH)
+                ):
+                    raise LiveStop(
+                        "A study result or receipt already exists; review it and provider usage. Do not repeat the study."
+                    )
+            report = live(
+                data,
+                resolve_key_ref=args.resolve_key_ref,
+                confirmed_provider=args.confirm_provider,
+            )
+        elif args.mode == "verify-receipt":
+            report = verify_receipt(data)
+        else:
+            report = study(data, mock if args.mode == "mock" else None)
+    except LiveStop as error:
+        parser.error(str(error))
     except (ValueError, OSError, RecursionError):
         parser.error("invalid study input")
-    print(json.dumps({"mode": args.mode, **report}))
+    result = {"mode": args.mode, **report}
+    if args.mode == "live" and args.save_results:
+        try:
+            save_results(result)
+        except OSError:
+            parser.error(
+                "Study completed but results could not be saved; keep the ledger and do not rerun."
+            )
+        print(f"Study result: {REPORT_PATH}; verification receipt: {RECEIPT_PATH}")
+    else:
+        print(json.dumps(result))
 
 
 if __name__ == "__main__":

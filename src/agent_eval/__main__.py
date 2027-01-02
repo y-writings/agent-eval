@@ -12,6 +12,7 @@ from .collect import SOURCE, collect, safe
 from .config import require_api_key, selected_reference
 from .contracts import _decode, _fields, _unique
 from .evaluate import AXES, Evidence, estimate, evaluate, plan
+from .jev import once
 
 
 def digest(data):
@@ -61,13 +62,6 @@ def verify(row):
         snapshot["actual"][key] = row["actual"][key]
     if jev.encode(row) != jev.encode(snapshot):
         raise ValueError
-
-
-def once(body, *, key):
-    directory = Path.home() / ".agent-eval" / "sent"
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (directory / digest(body)).touch(exist_ok=False, mode=0o600)
-    return jev.post(body, key)
 
 
 def run(args):
