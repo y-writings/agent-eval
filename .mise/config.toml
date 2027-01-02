@@ -20,3 +20,8 @@ biome check .
 markdownlint-cli2 "**/*.md"
 prettier --check "**/*.md"
 '''
+
+[tasks."study:live"]
+description = "Run the fixed feature-only study once after checking provider controls"
+raw = true
+run = "uv run --locked --offline python -I -m agent_eval.study live tests/study.ndjson --confirm-provider --resolve-key-ref --save-results"

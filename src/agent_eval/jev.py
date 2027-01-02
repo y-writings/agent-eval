@@ -1,7 +1,9 @@
 """One binary judgment per request. No redirects, proxy credentials or retries."""
 
 import json
+from hashlib import sha256
 from http.client import HTTPSConnection
+from pathlib import Path
 
 from .contracts import _fields, _unique
 
@@ -25,15 +27,30 @@ def request(state, question):
     )
 
 
+class HTTPStatusError(ValueError):
+    def __init__(self, status):
+        self.status = status
+
+
+def attempt_path(body):
+    return Path.home() / ".agent-eval" / "sent" / sha256(body).hexdigest()
+
+
+def once(body, *, key):
+    marker = attempt_path(body)
+    marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    marker.touch(exist_ok=False, mode=0o600)
+    return post(body, key)
+
+
 def exchange(host, method, path, body=None, headers=None):
     connection = HTTPSConnection(host, timeout=15)
     try:
         connection.request(method, path, body, headers or {})
         response = connection.getresponse()
-        if (
-            response.status != 200
-            or response.headers.get_content_type() != "application/json"
-        ):
+        if response.status != 200:
+            raise HTTPStatusError(response.status)
+        if response.headers.get_content_type() != "application/json":
             raise ValueError
         size = 4_000_000
         raw = response.read(size + 1)
