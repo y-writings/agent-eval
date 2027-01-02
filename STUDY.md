@@ -179,7 +179,7 @@ migration's `cleanup-legacy` deliberately leaves the existing agent-eval key
 untouched pending this verification. A separate cleanup change can use the
 receipt, all 70 attempt markers, the verified and saved standard reference,
 and the operator's reconciliation of provider usage before removing only
-that legacy assignment. Do not remove the send ledger.
+that legacy assignment.\n\nThe read-only receipt checker is `mise run study:verify-receipt`. It verifies\nthe frozen request bytes, receipt counts and usage, current reference digest,\nand all attempt markers without reading the API key or contacting the provider.\nIt does not establish the provider's actual billing; reconcile that separately.\nDo not remove the send ledger.
 
 Compare against human judgments and the baseline on the frozen holdout.
 Stop further evaluation on any dangerous exclusion or absent improvement in useful

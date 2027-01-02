@@ -250,11 +250,7 @@ class LiveStop(Exception):
     """Safe diagnostic for an operator; never contains credentials or response data."""
 
 
-def live(data, *, resolve_key_ref, confirmed_provider):
-    if not confirmed_provider:
-        raise LiveStop(
-            "Confirm the provider assumptions and billing controls in STUDY.md before running."
-        )
+def approved(data):
     try:
         prepared = prepare(data, CASES * CONTEXT, MAX_COST)
     except (ValueError, OSError, RecursionError):
@@ -270,6 +266,15 @@ def live(data, *, resolve_key_ref, confirmed_provider):
         raise LiveStop(
             "Fixture, generated requests or maximum cost differ from the approved study."
         )
+    return prepared
+
+
+def live(data, *, resolve_key_ref, confirmed_provider):
+    if not confirmed_provider:
+        raise LiveStop(
+            "Confirm the provider assumptions and billing controls in STUDY.md before running."
+        )
+    prepared = approved(data)
     # Every distinct body is reserved at the full documented context before key access.
     if any(attempt_path(body).exists() for body in prepared[2]):
         raise LiveStop(
@@ -315,6 +320,58 @@ def live(data, *, resolve_key_ref, confirmed_provider):
         ) from None
 
 
+def verify_receipt(data):
+    prepared = approved(data)
+    expected = prepared[-1]
+    try:
+        receipt = json.loads(RECEIPT_PATH.read_text(), object_pairs_hook=_unique)
+        mode, model, fixture, requests, count, source, ref_digest, usage = _fields(
+            receipt,
+            "mode",
+            "model",
+            "sha256",
+            "request_sha256",
+            "unique_requests",
+            "credential_source",
+            "credential_reference_sha256",
+            "usage",
+        )
+        inputs, outputs, cost = _fields(
+            usage,
+            "input_tokens",
+            "output_tokens",
+            "standard_nano_usd",
+        )
+        if (
+            mode != "live"
+            or model != MODEL
+            or fixture != FIXTURE_SHA256
+            or requests != REQUEST_SHA256
+            or type(count) is not int
+            or count != expected["unique_requests"]
+            or source != "1password-reference"
+            or any(type(value) is not int for value in (inputs, outputs, cost))
+            or not count <= inputs <= count * CONTEXT
+            or not 0 <= outputs <= count * CONTEXT
+            or cost != inputs * NANO_USD
+            or cost > MAX_COST
+        ):
+            raise ValueError
+        reference = selected_reference(
+            True
+        )  # Reference metadata only; never resolve the key.
+        if sha256(reference.encode()).hexdigest() != ref_digest:
+            raise ValueError
+        if not all(attempt_path(body).is_file() for body in prepared[2]):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise LiveStop(
+            "Cannot verify the reference-based study receipt, current reference, or complete ledger. "
+            "Keep the legacy key; do not repeat the study."
+        ) from None
+    return {"requests": count, "standard_nano_usd": cost}
+
+
 def mock(body):
     return {
         "model": MODEL,
@@ -348,7 +405,7 @@ def save_results(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("dry-run", "mock", "live"):
+    for mode in ("dry-run", "mock", "live", "verify-receipt"):
         sub = modes.add_parser(mode)
         sub.add_argument("fixture", type=Path)
         if mode == "live":
@@ -374,6 +431,8 @@ def main():
                 resolve_key_ref=args.resolve_key_ref,
                 confirmed_provider=args.confirm_provider,
             )
+        elif args.mode == "verify-receipt":
+            report = verify_receipt(data)
         else:
             report = study(data, mock if args.mode == "mock" else None)
     except LiveStop as error:

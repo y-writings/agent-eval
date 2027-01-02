@@ -8,9 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from agent_eval.evaluate import AXES, DUP, FIX, SCOPE, UNKNOWN
-
 from agent_eval import jev, study
+from agent_eval.evaluate import AXES, DUP, FIX, SCOPE, UNKNOWN
 from agent_eval.jev import encode
 
 FILE = Path(__file__).with_name("study.ndjson")
@@ -363,6 +362,52 @@ class LiveStudyTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 jev.once(body, key="synthetic-key")
         send.assert_called_once()
+
+    def test_receipt_verification_never_resolves_key_or_network(self):
+        with (
+            patch.object(study, "require_api_key", return_value="synthetic-key"),
+            patch.object(jev, "post", side_effect=lambda body, key: study.mock(body)),
+        ):
+            report = self.run_live()
+        path = self.home / "receipt.json"
+        report_path = self.home / "report.json"
+        with (
+            patch.object(study, "RECEIPT_PATH", path),
+            patch.object(study, "REPORT_PATH", report_path),
+            patch.object(study, "require_api_key") as key,
+            patch.object(jev, "post") as send,
+        ):
+            study.save_results(report)
+            self.assertEqual(
+                study.verify_receipt(DATA),
+                {"requests": 70, "standard_nano_usd": 9305436},
+            )
+            original = json.loads(path.read_text())
+            for changed in (
+                {"credential_source": "legacy-env"},
+                {"credential_reference_sha256": "0" * 64},
+                {"request_sha256": "0" * 64},
+                {"unique_requests": 69},
+                {"usage": original["usage"] | {"standard_nano_usd": 1}},
+                {"usage": original["usage"] | {"input_tokens": 65536 * 71}},
+            ):
+                path.write_text(json.dumps(original | changed))
+                with self.assertRaises(study.LiveStop):
+                    study.verify_receipt(DATA)
+            path.write_text(json.dumps(original))
+            self.external.write_text(
+                '[env]\nTYPESAFE_API_KEY_REF = "op://example/other/key"\n'
+            )
+            with self.assertRaises(study.LiveStop):
+                study.verify_receipt(DATA)
+            self.external.write_text(
+                '[env]\nTYPESAFE_API_KEY_REF = "op://example/service/key"\n'
+            )
+            (next((self.home / ".agent-eval/sent").iterdir())).unlink()
+            with self.assertRaises(study.LiveStop):
+                study.verify_receipt(DATA)
+            key.assert_not_called()
+            send.assert_not_called()
 
     def test_mise_task_saves_results_and_minimal_receipt_only_on_success(self):
         config = Path(__file__).resolve().parents[1] / ".mise/config.toml"
