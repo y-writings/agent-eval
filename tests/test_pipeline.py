@@ -108,11 +108,11 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("sensitive", errors.getvalue() + output.getvalue())
         return json.loads(output.getvalue()) if not code else None
 
-    @patch.dict(os.environ, {"YORORAJI_CONFIG_ROOT": ""})
     def test_offline(self):
         with (
             patch.object(jev, "exchange") as network,
             patch.object(cli, "require_api_key") as key,
+            patch.object(cli, "selected_reference") as select,
         ):
             estimate = self.invoke("dry-run", FILE)
             self.assertEqual(estimate["requests"], 6)
@@ -122,6 +122,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(report["metrics"][FIX]["dangerous"], [self.source])
             network.assert_not_called()
             key.assert_not_called()
+            select.assert_not_called()
 
     def test_isolation(self):
         for axis, bodies in self.queries.items():
@@ -260,16 +261,17 @@ class Pipeline(unittest.TestCase):
     def test_live_key_selection(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "home", return_value=Path(tmp).resolve()),
             patch.object(cli, "verify") as verify,
+            patch.object(cli, "once", jev.post),
             patch.object(jev, "exchange", return_value=answer()) as send,
             patch("subprocess.run") as op,
         ):
-            root = Path(tmp).resolve()
+            root = Path.home() / ".config/yororaji/infra-config-private"
             config = root / "agent-eval" / "config.toml"
-            config.parent.mkdir()
+            config.parent.mkdir(parents=True)
             ref = "op://test/service/key"
             valid = f'[env]\nTYPESAFE_API_KEY_REF = "{ref}"'
-            config.write_text(valid)
             op.return_value.stdout = b"sensitive"
             digest = cli.digest(FILE.read_bytes())
             args = [
@@ -284,10 +286,9 @@ class Pipeline(unittest.TestCase):
             ]
             flag = "--resolve-key-ref"
 
-            def check_key(home, expected, *options):
+            def check_key(expected, *options):
                 send.reset_mock()
-                with patch.object(Path, "home", return_value=root / home):
-                    self.invoke(*args, *options)
+                self.invoke(*args, *options)
                 self.assertEqual(send.call_count, 6)
                 for call in send.call_args_list:
                     self.assertEqual(
@@ -297,10 +298,18 @@ class Pipeline(unittest.TestCase):
             self.invoke(*args, flag, code=1)
             with patch.dict(os.environ, {}, clear=True):
                 self.invoke(*args, code=1)
-            for selected in ("", "relative", str(Path.cwd()), str(root / "missing")):
-                os.environ["YORORAJI_CONFIG_ROOT"] = selected
-                self.invoke(*args, flag, code=1)
-            os.environ["YORORAJI_CONFIG_ROOT"] = str(root)
+            config.parent.rmdir()
+            config.parent.symlink_to("missing", target_is_directory=True)
+            self.invoke(*args, code=1)
+            config.parent.unlink()
+            config.parent.mkdir()
+            config.symlink_to("missing")
+            self.invoke(*args, code=1)
+            self.invoke(*args, flag, code=1)
+            config.unlink()
+            config.mkdir()
+            self.invoke(*args, flag, code=1)
+            config.rmdir()
             for bad in (
                 "[",
                 "",
@@ -314,6 +323,11 @@ class Pipeline(unittest.TestCase):
                 self.invoke(*args, flag, code=1)
             config.write_text(valid)
             self.invoke(*args, code=1)
+            with (
+                patch.object(Path, "open", side_effect=PermissionError),
+                self.assertRaises(PermissionError),
+            ):
+                cli.selected_reference(True)
             self.invoke(*args[:3], "wrong", *args[4:], flag, code=1)
             self.invoke(*args[:-1], 1, flag, code=1)
             verify.assert_not_called()
@@ -327,13 +341,13 @@ class Pipeline(unittest.TestCase):
             send.assert_not_called()
             op.side_effect = None
             op.reset_mock()
-            check_key("external", "sensitive", flag)
+            check_key("sensitive", flag)
             op.assert_called_once()
             self.assertEqual(op.call_args.args[0], ["op", "read", "--no-newline", ref])
             self.assertEqual(op.call_args.kwargs["stderr"], subprocess.DEVNULL)
             self.assertNotIn("TYPESAFE_API_KEY", op.call_args.kwargs["env"])
-            del os.environ["YORORAJI_CONFIG_ROOT"]
-            check_key("rollback", "legacy")
+            config.rename(config.with_suffix(".away"))
+            check_key("legacy")
             op.assert_called_once()
 
     def test_insufficient(self):

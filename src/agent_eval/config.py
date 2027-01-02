@@ -2,25 +2,32 @@
 
 import os
 import re
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
 
 
 def selected_reference(resolve: bool) -> str | None:
-    root = os.environ.get("YORORAJI_CONFIG_ROOT")
-    if root is None and not resolve:
+    root = Path.home() / ".config/yororaji/infra-config-private"
+    path = root / "agent-eval/config.toml"
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        # A broken link in the selected path is not a rollback.
+        if resolve or any(
+            parent.is_symlink() and not parent.exists() for parent in path.parents
+        ):
+            raise ValueError from None
         return None
-    if not resolve or not root or not Path(root).is_absolute():
-        raise ValueError
 
-    directory = Path(root).resolve(strict=True)
-    path = directory / "agent-eval" / "config.toml"
     checkout = Path(__file__).resolve().parents[2]
+    resolved = path.resolve(strict=True)
     if (
-        path.is_relative_to(checkout)
-        or path.resolve(strict=True) != path
-        or not path.is_file()
+        not resolve
+        or not stat.S_ISREG(mode)
+        or resolved.is_relative_to(checkout)
+        or resolved != root.resolve(strict=True) / "agent-eval/config.toml"
     ):
         raise ValueError
     with path.open("rb") as stream:
