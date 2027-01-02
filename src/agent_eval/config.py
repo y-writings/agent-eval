@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def selected_reference(resolve: bool) -> str | None:
-    root = os.environ.get("VISROS_CONFIG_ROOT")
+    root = os.environ.get("YORORAJI_CONFIG_ROOT")
     if root is None and not resolve:
         return None
     if not resolve or not root or not Path(root).is_absolute():

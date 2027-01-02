@@ -140,7 +140,7 @@ dry-run と人手確認を済ませ、提供元でも支出を制限してから
 ### 所有者が 1Password の参照に切り替える場合
 
 キー本体は非公開 Git にも保存しません。従来のローカル設定を残したまま、
-所有者がリポジトリ外の `$HOME/.config/visros/infra-config` に
+所有者がリポジトリ外の `$HOME/.config/yororaji/infra-config-private` に
 `agent-eval/config.toml` を用意します。次は架空の参照です。
 
 ```toml
@@ -156,10 +156,10 @@ TYPESAFE_API_KEY_REF = "op://example/service/key"
 mock を実行します。これらは参照の解決も実際の認証確認も行いません。
 上記の実行許可と 1Password の読み取り許可を得た場合に限り、
 その回の `evaluate live` の直前に
-`VISROS_CONFIG_ROOT="$HOME/.config/visros/infra-config"` を付け、
+`YORORAJI_CONFIG_ROOT="$HOME/.config/yororaji/infra-config-private"` を付け、
 同じコマンドに `--resolve-key-ref` を追加します。監査ハッシュと両上限も必要です。
 
 絶対パスとフラグは必ず対で指定します。ファイル不備や解決失敗時は停止し、
 従来のキーには戻りません。公開証拠の再照合後に `op read` で一度だけ取得し、
 その実行中だけメモリで使います。動作確認が終わるまで旧設定を保持します。
-戻すには `unset VISROS_CONFIG_ROOT` を実行し、フラグも外します。
+戻すには `unset YORORAJI_CONFIG_ROOT` を実行し、フラグも外します。

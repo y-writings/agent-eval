@@ -108,7 +108,7 @@ class Pipeline(unittest.TestCase):
         self.assertNotIn("sensitive", errors.getvalue() + output.getvalue())
         return json.loads(output.getvalue()) if not code else None
 
-    @patch.dict(os.environ, {"VISROS_CONFIG_ROOT": ""})
+    @patch.dict(os.environ, {"YORORAJI_CONFIG_ROOT": ""})
     def test_offline(self):
         with (
             patch.object(jev, "exchange") as network,
@@ -298,9 +298,9 @@ class Pipeline(unittest.TestCase):
             with patch.dict(os.environ, {}, clear=True):
                 self.invoke(*args, code=1)
             for selected in ("", "relative", str(Path.cwd()), str(root / "missing")):
-                os.environ["VISROS_CONFIG_ROOT"] = selected
+                os.environ["YORORAJI_CONFIG_ROOT"] = selected
                 self.invoke(*args, flag, code=1)
-            os.environ["VISROS_CONFIG_ROOT"] = str(root)
+            os.environ["YORORAJI_CONFIG_ROOT"] = str(root)
             for bad in (
                 "[",
                 "",
@@ -332,7 +332,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(op.call_args.args[0], ["op", "read", "--no-newline", ref])
             self.assertEqual(op.call_args.kwargs["stderr"], subprocess.DEVNULL)
             self.assertNotIn("TYPESAFE_API_KEY", op.call_args.kwargs["env"])
-            del os.environ["VISROS_CONFIG_ROOT"]
+            del os.environ["YORORAJI_CONFIG_ROOT"]
             check_key("rollback", "legacy")
             op.assert_called_once()
 
