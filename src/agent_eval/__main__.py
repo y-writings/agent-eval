@@ -4,10 +4,12 @@ import argparse
 import hashlib
 import json
 import sys
+from functools import partial
 from pathlib import Path
 
 from . import jev
 from .collect import SOURCE, collect, safe
+from .config import require_api_key, selected_reference
 from .contracts import _decode, _fields, _unique
 from .evaluate import AXES, Evidence, estimate, evaluate, plan
 
@@ -61,11 +63,11 @@ def verify(row):
         raise ValueError
 
 
-def once(body):
+def once(body, *, key):
     directory = Path.home() / ".agent-eval" / "sent"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     (directory / digest(body)).touch(exist_ok=False, mode=0o600)
-    return jev.post(body)
+    return jev.post(body, key)
 
 
 def run(args):
@@ -108,10 +110,14 @@ def run(args):
         ):
             raise ValueError
         cap = min(cap, args.max_nano_usd // jev.NANO_USD)
-        jev.require_api_key()
+        reference = selected_reference(args.resolve_key_ref)
+        if reference is None:
+            key = require_api_key()
         for row in rows:
             verify(row)
-        send = once
+        if reference is not None:
+            key = require_api_key(reference)
+        send = partial(once, key=key)
     return summary | evaluate(records, plans, send, cap=cap)
 
 
@@ -128,6 +134,7 @@ def main(argv=None):
         if mode != "dry-run":
             sub.add_argument("--audited-sha256", required=True)
         if mode == "live":
+            sub.add_argument("--resolve-key-ref", action="store_true")
             sub.add_argument("--max-input-tokens", type=int, required=True)
             sub.add_argument("--max-nano-usd", type=int, required=True)
     args = parser.parse_args(argv)

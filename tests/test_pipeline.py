@@ -1,6 +1,8 @@
 import base64
 import io
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -109,7 +111,8 @@ class Pipeline(unittest.TestCase):
     def test_offline(self):
         with (
             patch.object(jev, "exchange") as network,
-            patch.object(jev, "require_api_key") as key,
+            patch.object(cli, "require_api_key") as key,
+            patch.object(cli, "selected_reference") as select,
         ):
             estimate = self.invoke("dry-run", FILE)
             self.assertEqual(estimate["requests"], 6)
@@ -119,6 +122,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(report["metrics"][FIX]["dangerous"], [self.source])
             network.assert_not_called()
             key.assert_not_called()
+            select.assert_not_called()
 
     def test_isolation(self):
         for axis, bodies in self.queries.items():
@@ -223,11 +227,12 @@ class Pipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.verify(row)
 
+    @patch.dict(os.environ, {}, clear=True)
     def test_simulated_live(self):
         with (
             tempfile.TemporaryDirectory() as temp,
             patch.object(Path, "home", return_value=Path(temp)),
-            patch.object(jev, "require_api_key", return_value="sensitive"),
+            patch.object(cli, "require_api_key", return_value="sensitive"),
             patch.object(
                 cli, "collect", side_effect=lambda s: collect(s, github().__getitem__)
             ),
@@ -251,6 +256,99 @@ class Pipeline(unittest.TestCase):
             self.assertIsNone(result["metrics"][FIX]["agreement"])
             self.invoke(*args, 10000, code=1)
             self.assertEqual(send.call_count, 6)
+
+    @patch.dict(os.environ, {"TYPESAFE_API_KEY": "legacy"}, clear=True)
+    def test_live_key_selection(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "home", return_value=Path(tmp).resolve()),
+            patch.object(cli, "verify") as verify,
+            patch.object(cli, "once", jev.post),
+            patch.object(jev, "exchange", return_value=answer()) as send,
+            patch("subprocess.run") as op,
+        ):
+            root = Path.home() / ".config/yororaji/infra-config-private"
+            config = root / "agent-eval" / "config.toml"
+            config.parent.mkdir(parents=True)
+            ref = "op://test/service/key"
+            valid = f'[env]\nTYPESAFE_API_KEY_REF = "{ref}"'
+            op.return_value.stdout = b"sensitive"
+            digest = cli.digest(FILE.read_bytes())
+            args = [
+                "live",
+                FILE,
+                "--audited-sha256",
+                digest,
+                "--max-nano-usd",
+                1000000,
+                "--max-input-tokens",
+                10000,
+            ]
+            flag = "--resolve-key-ref"
+
+            def check_key(expected, *options):
+                send.reset_mock()
+                self.invoke(*args, *options)
+                self.assertEqual(send.call_count, 6)
+                for call in send.call_args_list:
+                    self.assertEqual(
+                        call.args[4]["Authorization"], "Bearer " + expected
+                    )
+
+            self.invoke(*args, flag, code=1)
+            with patch.dict(os.environ, {}, clear=True):
+                self.invoke(*args, code=1)
+            config.parent.rmdir()
+            config.parent.symlink_to("missing", target_is_directory=True)
+            self.invoke(*args, code=1)
+            config.parent.unlink()
+            config.parent.mkdir()
+            config.symlink_to("missing")
+            self.invoke(*args, code=1)
+            self.invoke(*args, flag, code=1)
+            config.unlink()
+            config.mkdir()
+            self.invoke(*args, flag, code=1)
+            config.rmdir()
+            for bad in (
+                "[",
+                "",
+                "[env]\nTYPESAFE_API_KEY_REF = 2",
+                valid.replace(ref, "sensitive"),
+                valid.replace(ref, "op://x/y"),
+                valid + '\nTYPESAFE_API_KEY = "sensitive"',
+                valid + "\n" + valid,
+            ):
+                config.write_text(bad)
+                self.invoke(*args, flag, code=1)
+            config.write_text(valid)
+            self.invoke(*args, code=1)
+            with (
+                patch.object(Path, "open", side_effect=PermissionError),
+                self.assertRaises(PermissionError),
+            ):
+                cli.selected_reference(True)
+            self.invoke(*args[:3], "wrong", *args[4:], flag, code=1)
+            self.invoke(*args[:-1], 1, flag, code=1)
+            verify.assert_not_called()
+            verify.side_effect = ValueError
+            self.invoke(*args, flag, code=1)
+            verify.side_effect = None
+            op.assert_not_called()
+            send.assert_not_called()
+            op.side_effect = subprocess.CalledProcessError(1, "sensitive")
+            self.invoke(*args, flag, code=1)
+            send.assert_not_called()
+            op.side_effect = None
+            op.reset_mock()
+            check_key("sensitive", flag)
+            op.assert_called_once()
+            self.assertEqual(op.call_args.args[0], ["op", "read", "--no-newline", ref])
+            self.assertEqual(op.call_args.kwargs["stderr"], subprocess.DEVNULL)
+            self.assertNotIn("TYPESAFE_API_KEY", op.call_args.kwargs["env"])
+            config.rename(config.with_suffix(".away"))
+            check_key("legacy")
+            op.assert_called_once()
 
     def test_insufficient(self):
         send = Mock(side_effect=[answer(0.3), answer()] * 3)
